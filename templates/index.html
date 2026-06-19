@@ -1,0 +1,540 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Code Debugger</title>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Syne:wght@400;600;800&display=swap" rel="stylesheet">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js"></script>
+    <style>
+        :root {
+            --bg: #080c14; --surface: #0e1420; --surface2: #141c2e;
+            --border: #1e2d4a; --accent: #00d4ff; --accent2: #7c3aed;
+            --green: #00ff88; --red: #ff4466; --yellow: #ffcc00;
+            --text: #e2e8f0; --muted: #64748b;
+            --mono: 'JetBrains Mono', monospace;
+            --sans: 'Syne', sans-serif;
+        }
+        * { margin:0; padding:0; box-sizing:border-box; }
+        body { font-family:var(--sans); background:var(--bg); color:var(--text); height:100vh; overflow:hidden; display:flex; flex-direction:column; }
+        body::before { content:''; position:fixed; inset:0; background-image:linear-gradient(rgba(0,212,255,0.03) 1px,transparent 1px),linear-gradient(90deg,rgba(0,212,255,0.03) 1px,transparent 1px); background-size:40px 40px; pointer-events:none; z-index:0; }
+
+        #copy-popup { position:fixed; bottom:30px; left:50%; transform:translateX(-50%) translateY(20px); background:var(--green); color:#000; font-family:var(--mono); font-size:13px; font-weight:600; padding:12px 24px; border-radius:8px; box-shadow:0 0 30px rgba(0,255,136,0.4); opacity:0; transition:all 0.3s ease; z-index:9999; pointer-events:none; }
+        #copy-popup.show { opacity:1; transform:translateX(-50%) translateY(0); }
+
+        header { flex-shrink:0; padding:14px 40px; display:flex; align-items:center; justify-content:space-between; border-bottom:1px solid var(--border); background:rgba(8,12,20,0.9); backdrop-filter:blur(20px); z-index:10; }
+        .logo { display:flex; align-items:center; gap:14px; }
+        .logo-icon { width:38px; height:38px; background:linear-gradient(135deg,var(--accent),var(--accent2)); border-radius:10px; display:flex; align-items:center; justify-content:center; font-size:18px; box-shadow:0 0 20px rgba(0,212,255,0.3); }
+        .logo h1 { font-size:19px; font-weight:800; background:linear-gradient(135deg,#fff 40%,var(--accent)); -webkit-background-clip:text; -webkit-text-fill-color:transparent; }
+        .logo p { font-size:11px; color:var(--muted); font-family:var(--mono); }
+        .header-right { display:flex; gap:8px; align-items:center; }
+        .pill { font-family:var(--mono); font-size:11px; padding:4px 12px; border-radius:20px; border:1px solid var(--border); color:var(--muted); background:var(--surface); }
+        .pill.active { border-color:rgba(0,212,255,0.3); color:var(--accent); background:rgba(0,212,255,0.05); }
+        .dot { width:6px; height:6px; border-radius:50%; background:var(--green); box-shadow:0 0 8px var(--green); animation:pulse 2s infinite; display:inline-block; margin-right:6px; }
+        @keyframes pulse { 0%,100%{opacity:1}50%{opacity:0.4} }
+
+        /* WORKSPACE */
+        .workspace { flex:1; display:flex; flex-direction:column; overflow:hidden; position:relative; z-index:1; }
+
+        /* TOP ROW — Editor + Results */
+        .top-row { display:grid; grid-template-columns:1fr 1fr; gap:1px; background:var(--border); flex:0 0 60%; }
+
+        .panel { background:var(--bg); display:flex; flex-direction:column; overflow:hidden; }
+        .panel-header { padding:12px 20px; background:var(--surface); border-bottom:1px solid var(--border); display:flex; align-items:center; justify-content:space-between; flex-shrink:0; }
+        .panel-title { font-family:var(--mono); font-size:11px; font-weight:600; color:var(--muted); text-transform:uppercase; letter-spacing:0.1em; display:flex; align-items:center; gap:8px; }
+        .panel-title span { color:var(--accent); }
+
+        .editor-wrap { display:flex; flex:1; overflow:hidden; }
+        .line-numbers { padding:14px 12px 14px 16px; color:var(--muted); text-align:right; user-select:none; min-width:48px; border-right:1px solid var(--border); background:var(--surface); font-family:var(--mono); font-size:12px; line-height:1.7; overflow:hidden; }
+        textarea { flex:1; padding:14px; background:transparent; color:var(--text); border:none; outline:none; font-family:var(--mono); font-size:14px; line-height:1.7; resize:none; tab-size:4; }
+        textarea::placeholder { color:#2a3a5a; }
+
+        .toolbar { padding:10px 20px; background:var(--surface); border-top:1px solid var(--border); display:flex; gap:10px; align-items:center; flex-shrink:0; }
+        .btn { display:flex; align-items:center; gap:8px; padding:7px 16px; border-radius:8px; border:none; font-family:var(--sans); font-size:13px; font-weight:600; cursor:pointer; transition:all 0.2s; }
+        .btn-primary { background:linear-gradient(135deg,var(--accent),#0099cc); color:#000; box-shadow:0 0 20px rgba(0,212,255,0.2); }
+        .btn-primary:hover { box-shadow:0 0 30px rgba(0,212,255,0.4); transform:translateY(-1px); }
+        .btn-primary:disabled { opacity:0.5; cursor:not-allowed; transform:none; }
+        .btn-secondary { background:var(--surface2); color:var(--text); border:1px solid var(--border); }
+        .btn-secondary:hover { border-color:var(--accent); color:var(--accent); }
+        .btn-ghost { background:transparent; color:var(--muted); border:1px solid transparent; }
+        .btn-ghost:hover { color:var(--text); border-color:var(--border); }
+
+        .results-body { flex:1; overflow-y:auto; padding:12px; display:flex; flex-direction:column; gap:8px; }
+        .results-body::-webkit-scrollbar { width:4px; }
+        .results-body::-webkit-scrollbar-thumb { background:var(--border); border-radius:2px; }
+
+        .stats { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; }
+        .stat { background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:10px; text-align:center; }
+        .stat-num { font-size:20px; font-weight:800; font-family:var(--mono); line-height:1; }
+        .stat-label { font-size:10px; color:var(--muted); margin-top:3px; text-transform:uppercase; letter-spacing:0.05em; font-family:var(--mono); }
+
+        .card { border-radius:8px; padding:10px 12px; border:1px solid; animation:fadeIn 0.3s ease; }
+        @keyframes fadeIn { from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:translateY(0)} }
+        .card-syntax { background:rgba(255,68,102,0.05); border-color:rgba(255,68,102,0.2); }
+        .card-runtime { background:rgba(255,68,102,0.05); border-color:rgba(255,68,102,0.15); }
+        .card-warning { background:rgba(255,204,0,0.05); border-color:rgba(255,204,0,0.2); }
+        .card-ai { background:rgba(0,212,255,0.04); border-color:rgba(0,212,255,0.2); }
+        .card-success { background:rgba(0,255,136,0.05); border-color:rgba(0,255,136,0.2); }
+        .card-top { display:flex; align-items:center; gap:8px; margin-bottom:5px; }
+        .tag { font-family:var(--mono); font-size:10px; font-weight:600; padding:2px 7px; border-radius:4px; }
+        .tag-red { background:rgba(255,68,102,0.15); color:var(--red); }
+        .tag-yellow { background:rgba(255,204,0,0.15); color:var(--yellow); }
+        .tag-blue { background:rgba(0,212,255,0.15); color:var(--accent); }
+        .tag-green { background:rgba(0,255,136,0.15); color:var(--green); }
+        .card-line { font-family:var(--mono); font-size:11px; color:var(--muted); }
+        .card-msg { font-size:12px; color:var(--text); line-height:1.5; }
+        .card-explain { font-size:11px; color:var(--muted); line-height:1.6; margin-top:5px; padding-top:5px; border-top:1px solid rgba(255,255,255,0.05); }
+        .conf-row { display:flex; align-items:center; gap:8px; margin-top:5px; }
+        .conf-label { font-family:var(--mono); font-size:10px; color:var(--muted); white-space:nowrap; }
+        .conf-bar { flex:1; height:3px; background:var(--border); border-radius:2px; overflow:hidden; }
+        .conf-fill { height:100%; background:linear-gradient(90deg,var(--accent2),var(--accent)); border-radius:2px; transition:width 0.8s ease; }
+        .conf-pct { font-family:var(--mono); font-size:10px; color:var(--accent); white-space:nowrap; }
+
+        .features-bar { padding:6px 16px; border-top:1px solid var(--border); display:flex; gap:12px; flex-wrap:wrap; font-family:var(--mono); font-size:10px; color:var(--muted); background:var(--surface); flex-shrink:0; }
+        .features-bar span { color:var(--accent); }
+
+        /* FIX + DASHBOARD TABS */
+        .bottom-row { flex:1; display:flex; flex-direction:column; overflow:hidden; border-top:1px solid var(--border); }
+        .tab-bar { display:flex; background:var(--surface); border-bottom:1px solid var(--border); flex-shrink:0; }
+        .tab-btn { padding:10px 20px; font-family:var(--mono); font-size:11px; font-weight:600; color:var(--muted); cursor:pointer; border:none; background:transparent; border-bottom:2px solid transparent; transition:all 0.2s; text-transform:uppercase; letter-spacing:0.08em; }
+        .tab-btn:hover { color:var(--text); }
+        .tab-btn.active { color:var(--accent); border-bottom-color:var(--accent); }
+        .tab-content { flex:1; overflow:hidden; display:none; }
+        .tab-content.active { display:flex; flex-direction:column; }
+
+        /* FIX TAB */
+        .fix-body { flex:1; overflow-y:auto; padding:16px 20px; }
+        .fix-item { background:var(--bg); border:1px solid var(--border); border-radius:8px; overflow:hidden; }
+        .fix-item-header { padding:8px 14px; background:var(--surface2); border-bottom:1px solid var(--border); display:flex; align-items:center; gap:8px; font-family:var(--mono); font-size:11px; color:var(--muted); }
+        .fix-num { background:rgba(0,255,136,0.15); color:var(--green); padding:2px 7px; border-radius:4px; font-weight:600; }
+        pre { padding:12px 16px; font-family:var(--mono); font-size:13px; line-height:1.6; color:var(--green); white-space:pre-wrap; word-break:break-all; }
+        .copy-btn { margin-left:auto; background:transparent; border:1px solid var(--border); color:var(--muted); font-family:var(--mono); font-size:10px; padding:3px 8px; border-radius:4px; cursor:pointer; transition:all 0.2s; }
+        .copy-btn:hover { color:var(--accent); border-color:var(--accent); }
+
+        /* DASHBOARD TAB */
+        .dash-body { flex:1; overflow-y:auto; padding:16px 20px; }
+        .dash-grid { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-bottom:16px; }
+        .dash-card { background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:14px; text-align:center; }
+        .dash-score { font-size:32px; font-weight:800; font-family:var(--mono); line-height:1; }
+        .dash-score-label { font-size:10px; color:var(--muted); margin-top:5px; font-family:var(--mono); text-transform:uppercase; letter-spacing:0.05em; }
+        .grade-badge { display:inline-block; font-size:26px; font-weight:800; padding:6px 18px; border-radius:10px; margin:4px 0; }
+        .grade-A { background:rgba(0,255,136,0.15); color:var(--green); }
+        .grade-B { background:rgba(0,212,255,0.15); color:var(--accent); }
+        .grade-C { background:rgba(255,204,0,0.15); color:var(--yellow); }
+        .grade-D { background:rgba(255,68,102,0.15); color:var(--red); }
+        .complexity-bar { height:6px; border-radius:3px; margin-top:8px; background:var(--border); overflow:hidden; }
+        .complexity-fill { height:100%; border-radius:3px; transition:width 1s ease; }
+        .charts-row { display:grid; grid-template-columns:1fr 1fr 1fr; gap:12px; }
+        .chart-card { background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:14px; }
+        .chart-title { font-family:var(--mono); font-size:10px; color:var(--muted); text-transform:uppercase; letter-spacing:0.08em; margin-bottom:10px; }
+        .chart-wrap { position:relative; height:160px; }
+
+        /* EMPTY / LOADING */
+        .empty { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; color:var(--muted); padding:30px; }
+        .empty-icon { font-size:36px; opacity:0.4; }
+        .empty-title { font-size:14px; font-weight:600; }
+        .empty-sub { font-family:var(--mono); font-size:11px; color:#2a3a5a; text-align:center; line-height:1.8; }
+        .loading { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:12px; }
+        .loader { width:32px; height:32px; border:2px solid var(--border); border-top-color:var(--accent); border-radius:50%; animation:spin 0.7s linear infinite; }
+        @keyframes spin { to{transform:rotate(360deg)} }
+        .loading-text { font-family:var(--mono); font-size:12px; color:var(--muted); }
+        .dash-empty { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; color:var(--muted); }
+        .dash-empty-icon { font-size:36px; opacity:0.3; }
+    </style>
+</head>
+<body>
+
+<div id="copy-popup">✅ Code Copied to Clipboard!</div>
+
+<header>
+    <div class="logo">
+        <div class="logo-icon">🔬</div>
+        <div>
+            <h1>AI Code Debugger</h1>
+            <p>Intelligent Bug Detection & Auto-Fix System</p>
+        </div>
+    </div>
+    <div class="header-right">
+        <div class="pill active"><span class="dot"></span>CodeBERT Active</div>
+        <div class="pill">Python 3.12</div>
+        <div class="pill">AST + Pylint</div>
+    </div>
+</header>
+
+<div class="workspace">
+    <!-- TOP: Editor + Results -->
+    <div class="top-row">
+        <!-- Editor -->
+        <div class="panel">
+            <div class="panel-header">
+                <div class="panel-title">📄 <span>input.py</span> — Code Editor</div>
+                <div style="font-family:var(--mono);font-size:11px;color:var(--muted)" id="char-count">0 lines</div>
+            </div>
+            <div class="editor-wrap">
+                <div class="line-numbers" id="line-nums">1</div>
+                <textarea id="code"
+                    placeholder="# Paste your buggy Python code here..."
+                    oninput="updateEditor(this)"
+                    onscroll="syncScroll(this)"
+                    spellcheck="false"></textarea>
+            </div>
+            <div class="toolbar">
+                <button class="btn btn-primary" onclick="analyzeCode()" id="btn">⚡ Analyze Code</button>
+                <button class="btn btn-secondary" onclick="loadExample()">📋 Load Example</button>
+                <button class="btn btn-ghost" onclick="clearAll()">🗑 Clear</button>
+            </div>
+        </div>
+
+        <!-- Results -->
+        <div class="panel">
+            <div class="panel-header">
+                <div class="panel-title">🧠 <span>analysis</span> — AI Results</div>
+                <div style="font-family:var(--mono);font-size:11px;color:var(--muted)" id="status-text">Waiting for input</div>
+            </div>
+            <div class="results-body" id="results">
+                <div class="empty">
+                    <div class="empty-icon">🔍</div>
+                    <div class="empty-title">No Analysis Yet</div>
+                    <div class="empty-sub">Paste your Python code on the left<br>and click Analyze Code to begin.<br><br>Powered by CodeBERT + AST + Pylint</div>
+                </div>
+            </div>
+            <div class="features-bar" id="feat-bar" style="display:none">
+                Functions: <span id="f-fn">—</span>
+                &nbsp;|&nbsp; Variables: <span id="f-var">—</span>
+                &nbsp;|&nbsp; Loops: <span id="f-loop">—</span>
+                &nbsp;|&nbsp; Conditions: <span id="f-cond">—</span>
+                &nbsp;|&nbsp; Lines: <span id="f-lines">—</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- BOTTOM: Fix + Dashboard Tabs -->
+    <div class="bottom-row">
+        <div class="tab-bar">
+            <button class="tab-btn active" onclick="switchTab('fix', this)">✅ Auto-Fixed Code</button>
+            <button class="tab-btn" onclick="switchTab('dashboard', this)">📊 Error Statistics Dashboard</button>
+        </div>
+
+        <!-- FIX TAB -->
+        <div class="tab-content active" id="tab-fix">
+            <div class="fix-body" id="fix-body">
+                <div class="empty">
+                    <div class="empty-icon">🔧</div>
+                    <div class="empty-title">No Fix Yet</div>
+                    <div class="empty-sub">Run analysis to see the auto-corrected code here.</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- DASHBOARD TAB -->
+        <div class="tab-content" id="tab-dashboard">
+            <div class="dash-body" id="dash-body">
+                <div class="dash-empty">
+                    <div class="dash-empty-icon">📊</div>
+                    <div style="font-family:var(--mono);font-size:12px;color:var(--muted)">Run analysis to see the dashboard</div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+let pieChartInstance = null;
+let barChartInstance = null;
+let confChartInstance = null;
+
+const examples = [
+`import mathh
+
+def calculate_area(radius)
+    pi = 3.14159
+    area = pi * raduis * raduis
+    perimetre = 2 * pi * radius
+    print("Area: " + area)
+    print("Perimeter: " + perimetre)
+    return are
+
+calculate_area(7)`,
+`def find_max(numbers):
+    max_val = numbers[0]
+    for i in range(len(numbers))
+        if numbers[i] > max_val:
+            max_val = numbers[i]
+    return max_val`,
+`x = 10
+y = 0
+result = x / 0
+print("Result: " + result)`
+];
+
+let exIdx = 0;
+
+function switchTab(tab, btn) {
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById('tab-' + tab).classList.add('active');
+}
+
+function updateEditor(ta) {
+    const lines = ta.value.split('\n');
+    document.getElementById('line-nums').innerHTML = lines.map((_,i)=>i+1).join('<br>');
+    document.getElementById('char-count').textContent = `${lines.length} line${lines.length!==1?'s':''}`;
+}
+
+function syncScroll(ta) {
+    document.getElementById('line-nums').scrollTop = ta.scrollTop;
+}
+
+function loadExample() {
+    const ta = document.getElementById('code');
+    ta.value = examples[exIdx % examples.length];
+    exIdx++;
+    updateEditor(ta);
+}
+
+function clearAll() {
+    const ta = document.getElementById('code');
+    ta.value = '';
+    updateEditor(ta);
+    document.getElementById('results').innerHTML = `
+        <div class="empty">
+            <div class="empty-icon">🔍</div>
+            <div class="empty-title">No Analysis Yet</div>
+            <div class="empty-sub">Paste your Python code on the left<br>and click Analyze Code to begin.</div>
+        </div>`;
+    document.getElementById('fix-body').innerHTML = `
+        <div class="empty">
+            <div class="empty-icon">🔧</div>
+            <div class="empty-title">No Fix Yet</div>
+            <div class="empty-sub">Run analysis to see the auto-corrected code here.</div>
+        </div>`;
+    document.getElementById('dash-body').innerHTML = `
+        <div class="dash-empty">
+            <div class="dash-empty-icon">📊</div>
+            <div style="font-family:var(--mono);font-size:12px;color:var(--muted)">Run analysis to see the dashboard</div>
+        </div>`;
+    document.getElementById('feat-bar').style.display = 'none';
+    document.getElementById('status-text').textContent = 'Waiting for input';
+}
+
+async function analyzeCode() {
+    const code = document.getElementById('code').value;
+    if (!code.trim()) { alert('Please paste some Python code first!'); return; }
+    const btn = document.getElementById('btn');
+    btn.disabled = true;
+    btn.innerHTML = '⏳ Analyzing...';
+    document.getElementById('status-text').textContent = 'Running CodeBERT...';
+    document.getElementById('results').innerHTML = `
+        <div class="loading">
+            <div class="loader"></div>
+            <div class="loading-text">Running CodeBERT analysis...</div>
+        </div>`;
+
+    try {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 120000);
+        const res = await fetch('/analyze', {
+            method: 'POST',
+            headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({code}),
+            signal: controller.signal
+        });
+        clearTimeout(timeoutId);
+        const data = await res.json();
+        renderResults(data);
+        renderFix(data);
+        renderDashboard(data);
+    } catch(e) {
+        document.getElementById('results').innerHTML = `
+            <div class="card card-syntax">
+                <div class="card-top"><span class="tag tag-red">ERROR</span></div>
+                <div class="card-msg">${e.name==='AbortError'?'Analysis took too long. Please try again.':e.message}</div>
+            </div>`;
+    }
+    btn.disabled = false;
+    btn.innerHTML = '⚡ Analyze Code';
+}
+
+function renderResults(data) {
+    const syn = data.syntax_errors||[];
+    const sta = data.static_issues||[];
+    const run = data.runtime_errors||[];
+    const sml = data.code_smells||[];
+    const ai  = data.ai_suggestions||[];
+    const ft  = data.features||{};
+
+    const totalErr = syn.length + run.length;
+    const totalWarn = sta.length + sml.length;
+    document.getElementById('status-text').textContent = `${totalErr} error${totalErr!==1?'s':''}, ${totalWarn} warning${totalWarn!==1?'s':''}`;
+
+    let html = `<div class="stats">
+        <div class="stat"><div class="stat-num" style="color:var(--red)">${totalErr}</div><div class="stat-label">Errors</div></div>
+        <div class="stat"><div class="stat-num" style="color:var(--yellow)">${totalWarn}</div><div class="stat-label">Warnings</div></div>
+        <div class="stat"><div class="stat-num" style="color:var(--accent)">${ai.length}</div><div class="stat-label">AI Fixes</div></div>
+        <div class="stat"><div class="stat-num" style="color:var(--green)">${ft.total_lines||0}</div><div class="stat-label">Lines</div></div>
+    </div>`;
+
+    syn.forEach(e => { html += `<div class="card card-syntax"><div class="card-top"><span class="tag tag-red">SYNTAX ERROR</span><span class="card-line">Line ${e.line}</span></div><div class="card-msg">${e.message}</div></div>`; });
+    run.forEach(e => { html += `<div class="card card-runtime"><div class="card-top"><span class="tag tag-red">RUNTIME ERROR</span><span class="card-line">Line ${e.line}</span></div><div class="card-msg">${e.message}</div></div>`; });
+    sta.forEach(e => { html += `<div class="card card-warning"><div class="card-top"><span class="tag tag-yellow">STATIC ISSUE</span><span class="card-line">Line ${e.line}</span></div><div class="card-msg">${e.message}</div></div>`; });
+    sml.forEach(e => { html += `<div class="card card-warning"><div class="card-top"><span class="tag tag-yellow">CODE SMELL</span><span class="card-line">Line ${e.line}</span></div><div class="card-msg">${e.message}</div></div>`; });
+    ai.forEach(s => {
+        const pct = Math.round(s.confidence*100);
+        html += `<div class="card card-ai"><div class="card-top"><span class="tag tag-blue">🤖 CodeBERT</span><span class="card-line">${s.error_type.replace(/_/g,' ').toUpperCase()}</span></div><div class="card-explain">${s.explanation}</div><div class="conf-row"><span class="conf-label">Confidence</span><div class="conf-bar"><div class="conf-fill" style="width:${pct}%"></div></div><span class="conf-pct">${pct}%</span></div></div>`;
+    });
+    if (totalErr===0&&totalWarn===0) { html += `<div class="card card-success"><div class="card-top"><span class="tag tag-green">✅ ALL CLEAR</span></div><div class="card-msg">No errors found. Your code looks good!</div></div>`; }
+
+    document.getElementById('results').innerHTML = html;
+
+    if (ft.total_lines) {
+        document.getElementById('feat-bar').style.display = 'flex';
+        document.getElementById('f-fn').textContent = (ft.functions||[]).join(', ')||'none';
+        document.getElementById('f-var').textContent = (ft.variables||[]).slice(0,4).join(', ')||'none';
+        document.getElementById('f-loop').textContent = (ft.loops||[]).length;
+        document.getElementById('f-cond').textContent = (ft.conditions||[]).length;
+        document.getElementById('f-lines').textContent = ft.total_lines;
+    }
+}
+
+function renderFix(data) {
+    const finalFix = data.final_fixed_code||'';
+    if (finalFix && finalFix.trim()) {
+        document.getElementById('fix-body').innerHTML = `
+            <div class="fix-item">
+                <div class="fix-item-header">
+                    <span class="fix-num">✅ FINAL FIX</span>
+                    <span>All errors auto corrected by AI</span>
+                    <button class="copy-btn" onclick="copyFinalFix()">Copy</button>
+                </div>
+                <pre id="final-fix">${escHtml(finalFix)}</pre>
+            </div>`;
+    }
+}
+
+function renderDashboard(data) {
+    const syn = data.syntax_errors||[];
+    const sta = data.static_issues||[];
+    const run = data.runtime_errors||[];
+    const sml = data.code_smells||[];
+    const ai  = data.ai_suggestions||[];
+    const ft  = data.features||{};
+
+    const totalErrors = syn.length + run.length;
+    const totalWarnings = sta.length + sml.length;
+    const totalIssues = totalErrors + totalWarnings;
+
+    let score = 100;
+    score -= (syn.length * 15);
+    score -= (run.length * 12);
+    score -= (sta.length * 5);
+    score -= (sml.length * 3);
+    score = Math.max(0, Math.min(100, score));
+
+    let grade = 'A', gradeClass = 'grade-A';
+    if (score < 40) { grade = 'D'; gradeClass = 'grade-D'; }
+    else if (score < 60) { grade = 'C'; gradeClass = 'grade-C'; }
+    else if (score < 80) { grade = 'B'; gradeClass = 'grade-B'; }
+
+    const fixRate = totalIssues > 0 ? Math.round((ai.length / Math.min(totalIssues, 3)) * 100) : 100;
+
+    const loops = (ft.loops||[]).length;
+    const conds = (ft.conditions||[]).length;
+    const funcs = (ft.functions||[]).length;
+    const complexityScore = loops + conds + funcs;
+    let complexityLabel = 'Simple', complexityPct = 20, complexityColor = '#00ff88';
+    if (complexityScore > 10) { complexityLabel = 'Complex'; complexityPct = 90; complexityColor = '#ff4466'; }
+    else if (complexityScore > 5) { complexityLabel = 'Moderate'; complexityPct = 55; complexityColor = '#ffcc00'; }
+    else if (complexityScore > 2) { complexityLabel = 'Average'; complexityPct = 35; complexityColor = '#00d4ff'; }
+
+    let scoreColor = '#00ff88';
+    if (score < 40) scoreColor = '#ff4466';
+    else if (score < 60) scoreColor = '#ffcc00';
+    else if (score < 80) scoreColor = '#00d4ff';
+
+    document.getElementById('dash-body').innerHTML = `
+        <div class="dash-grid">
+            <div class="dash-card">
+                <div class="dash-score" style="color:${scoreColor}">${score}</div>
+                <div class="dash-score-label">Quality Score / 100</div>
+            </div>
+            <div class="dash-card">
+                <div class="grade-badge ${gradeClass}">${grade}</div>
+                <div class="dash-score-label">Code Grade</div>
+            </div>
+            <div class="dash-card">
+                <div class="dash-score" style="color:var(--accent)">${fixRate}%</div>
+                <div class="dash-score-label">Fix Success Rate</div>
+            </div>
+            <div class="dash-card">
+                <div class="dash-score" style="color:var(--yellow)">${complexityLabel}</div>
+                <div class="dash-score-label">Complexity Level</div>
+                <div class="complexity-bar"><div class="complexity-fill" style="width:${complexityPct}%;background:${complexityColor}"></div></div>
+            </div>
+        </div>
+        <div class="charts-row">
+            <div class="chart-card">
+                <div class="chart-title">🥧 Error Type Distribution</div>
+                <div class="chart-wrap"><canvas id="pieChart"></canvas></div>
+            </div>
+            <div class="chart-card">
+                <div class="chart-title">📊 Error Count by Category</div>
+                <div class="chart-wrap"><canvas id="barChart"></canvas></div>
+            </div>
+            <div class="chart-card">
+                <div class="chart-title">🎯 AI Confidence Scores</div>
+                <div class="chart-wrap"><canvas id="confidenceChart"></canvas></div>
+            </div>
+        </div>`;
+
+    setTimeout(() => {
+        if (pieChartInstance) pieChartInstance.destroy();
+        pieChartInstance = new Chart(document.getElementById('pieChart'), {
+            type: 'doughnut',
+            data: {
+                labels: ['Syntax Errors','Runtime Errors','Static Issues','Code Smells'],
+                datasets: [{ data:[syn.length,run.length,sta.length,sml.length], backgroundColor:['rgba(255,68,102,0.8)','rgba(255,68,102,0.5)','rgba(255,204,0,0.8)','rgba(255,204,0,0.5)'], borderColor:['#ff4466','#ff4466','#ffcc00','#ffcc00'], borderWidth:1 }]
+            },
+            options: { responsive:true, maintainAspectRatio:false, plugins:{ legend:{ position:'bottom', labels:{ color:'#64748b', font:{size:10}, padding:6 } } } }
+        });
+
+        if (barChartInstance) barChartInstance.destroy();
+        barChartInstance = new Chart(document.getElementById('barChart'), {
+            type: 'bar',
+            data: {
+                labels: ['Syntax','Runtime','Static','Smells','Total'],
+                datasets: [{ data:[syn.length,run.length,sta.length,sml.length,totalIssues], backgroundColor:['rgba(255,68,102,0.7)','rgba(255,68,102,0.5)','rgba(255,204,0,0.7)','rgba(255,204,0,0.5)','rgba(0,212,255,0.7)'], borderRadius:4 }]
+            },
+            options: { responsive:true, maintainAspectRatio:false, plugins:{legend:{display:false}}, scales:{ x:{ticks:{color:'#64748b',font:{size:9}},grid:{color:'rgba(30,45,74,0.5)'}}, y:{ticks:{color:'#64748b',font:{size:9}},grid:{color:'rgba(30,45,74,0.5)'},beginAtZero:true} } }
+        });
+
+        if (confChartInstance) confChartInstance.destroy();
+        const confLabels = ai.map((s,i)=>`Fix ${i+1}`);
+        const confData = ai.map(s=>Math.round(s.confidence*100));
+        confChartInstance = new Chart(document.getElementById('confidenceChart'), {
+            type: 'bar',
+            data: {
+                labels: confLabels.length>0?confLabels:['No fixes'],
+                datasets: [{ data:confData.length>0?confData:[0], backgroundColor:'rgba(0,212,255,0.6)', borderColor:'#00d4ff', borderWidth:1, borderRadius:4 }]
+            },
+            options: { responsive:true, maintainAspectRatio:false, plugins:{legend:{display:false}}, scales:{ x:{ticks:{color:'#64748b',font:{size:9}},grid:{color:'rgba(30,45,74,0.5)'}}, y:{min:0,max:100,ticks:{color:'#64748b',font:{size:9},callback:v=>v+'%'},grid:{color:'rgba(30,45,74,0.5)'}} } }
+        });
+    }, 100);
+}
+
+function copyFinalFix() {
+    const text = document.getElementById('final-fix').textContent;
+    const popup = document.getElementById('copy-popup');
+    const doCopy = () => {
+        popup.classList.add('show');
+        setTimeout(()=>popup.classList.remove('show'),2000);
+        const btn = document.querySelector('.copy-btn');
+        if (btn) { btn.textContent='✓ Copied'; btn.style.color='var(--green)'; btn.style.borderColor='var(--green)'; setTimeout(()=>{ btn.textContent='Copy'; btn.style.color=''; btn.style.borderColor=''; },2000); }
+    };
+    navigator.clipboard.writeText(text).then(doCopy).catch(()=>{ const ta=document.createElement('textarea'); ta.value=text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); document.body.removeChild(ta); doCopy(); });
+}
+
+function escHtml(t) { return t.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+</script>
+</body>
+</html>
